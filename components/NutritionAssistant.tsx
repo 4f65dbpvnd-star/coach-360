@@ -71,16 +71,21 @@ export function NutritionAssistant({ state, date }: NutritionAssistantProps) {
 
         setRecommendation(payload.recommendation);
         setSource(payload.source ?? "moteur-local");
+        const warning = typeof payload.warning === "string" ? payload.warning : "";
         setStatusNote(
           payload.source === "openai"
             ? "Réponse enrichie par OpenAI."
-            : "Réponse locale utilisée. OpenAI n'est pas disponible pour l'instant.",
+            : `Réponse locale utilisée. OpenAI n'est pas disponible pour l'instant.${
+                warning ? ` Détail: ${warning}` : ""
+              }`,
         );
-      } catch {
+      } catch (error) {
         setRecommendation(localRecommendation);
         setSource("moteur-local");
         setStatusNote(
-          "OpenAI n'a pas répondu assez vite. J'utilise la réponse locale pour éviter de te bloquer.",
+          `OpenAI n'a pas répondu assez vite. J'utilise la réponse locale pour éviter de te bloquer.${
+            error instanceof Error ? ` Détail: ${error.message}` : ""
+          }`,
         );
       } finally {
         window.clearTimeout(timeout);
