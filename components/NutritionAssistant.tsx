@@ -11,6 +11,8 @@ type NutritionAssistantProps = {
 };
 
 const defaultQuestion = "Ce midi, je veux manger du poulet, du riz et des courgettes.";
+const consumedMealExample =
+  "J'ai mangé une assiette de pâtes, du thon et un yaourt. Que faire au dîner ?";
 
 function formatMacro(label: string, value: number, unit = "g") {
   return (
@@ -23,28 +25,73 @@ function formatMacro(label: string, value: number, unit = "g") {
 export function NutritionAssistant({ state, date }: NutritionAssistantProps) {
   const [message, setMessage] = useState(defaultQuestion);
   const [source, setSource] = useState("moteur-local");
+  const [statusNote, setStatusNote] = useState(
+    "Prêt. Tu peux demander une assiette ou analyser un repas déjà consommé.",
+  );
   const [recommendation, setRecommendation] = useState<NutritionRecommendation>(() =>
     createNutritionRecommendation(defaultQuestion, state, date),
   );
   const [isPending, setIsPending] = useState(false);
 
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
+  const runAnalysis = (requestText: string) => {
+    const trimmedText = requestText.trim();
+    if (!trimmedText) {
+      setStatusNote("Écris un repas ou une demande avant de lancer l'analyse.");
+      return;
+    }
+
+    const localRecommendation = createNutritionRecommendation(trimmedText, state, date);
+
+    setRecommendation(localRecommendation);
+    setSource("moteur-local");
+    setStatusNote("Réponse locale affichée. Tentative d'amélioration avec OpenAI...");
     setIsPending(true);
+
     void (async () => {
+      const controller = new AbortController();
+      const timeout = window.setTimeout(() => controller.abort(), 9000);
+
       try {
         const response = await fetch("/api/nutrition", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message, state, date }),
+          cache: "no-store",
+          signal: controller.signal,
+          body: JSON.stringify({ message: trimmedText, state, date }),
         });
+
+        if (!response.ok) {
+          throw new Error(`Réponse serveur ${response.status}`);
+        }
+
         const payload = await response.json();
+        if (!payload.recommendation) {
+          throw new Error("Réponse nutrition vide");
+        }
+
         setRecommendation(payload.recommendation);
-        setSource(payload.source);
+        setSource(payload.source ?? "moteur-local");
+        setStatusNote(
+          payload.source === "openai"
+            ? "Réponse enrichie par OpenAI."
+            : "Réponse locale utilisée. OpenAI n'est pas disponible pour l'instant.",
+        );
+      } catch {
+        setRecommendation(localRecommendation);
+        setSource("moteur-local");
+        setStatusNote(
+          "OpenAI n'a pas répondu assez vite. J'utilise la réponse locale pour éviter de te bloquer.",
+        );
       } finally {
+        window.clearTimeout(timeout);
         setIsPending(false);
       }
     })();
+  };
+
+  const submit = (event?: FormEvent) => {
+    event?.preventDefault();
+    runAnalysis(message);
   };
 
   return (
@@ -78,16 +125,23 @@ export function NutritionAssistant({ state, date }: NutritionAssistantProps) {
               {isPending ? "Analyse..." : "Demander"}
             </button>
             <button
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-ink/15 px-4 text-sm font-semibold text-ink transition hover:bg-sage/60"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-ink/15 px-4 text-sm font-semibold text-ink transition hover:bg-sage/60 disabled:cursor-wait disabled:opacity-60"
               type="button"
+              disabled={isPending}
+              title="Analyser un repas déjà consommé"
               onClick={() => {
-                setMessage("J'ai mangé une assiette de pâtes, du thon et un yaourt. Que faire au dîner ?");
+                setMessage(consumedMealExample);
+                runAnalysis(consumedMealExample);
               }}
             >
               Analyser un repas consommé
             </button>
           </div>
         </form>
+
+        <p className="mt-3 rounded-lg bg-sage/60 p-3 text-sm leading-relaxed text-ink/70" aria-live="polite">
+          {isPending ? "Analyse en cours..." : statusNote}
+        </p>
       </div>
 
       <article className="rounded-lg border border-ink/10 bg-white p-4 shadow-soft">

@@ -4,6 +4,9 @@ import { demoState } from "@/lib/demo-data";
 import { createNutritionRecommendation } from "@/lib/nutrition";
 import type { AppState, NutritionRecommendation } from "@/lib/types";
 
+export const runtime = "nodejs";
+export const maxDuration = 15;
+
 const requestSchema = z.object({
   message: z.string().min(2),
   state: z.custom<AppState>().optional(),
@@ -23,7 +26,15 @@ function parseOpenAiRecommendation(
 }
 
 export async function POST(request: Request) {
-  const body = requestSchema.parse(await request.json());
+  const parsed = requestSchema.safeParse(await request.json());
+  if (!parsed.success) {
+    return Response.json(
+      { error: "Demande nutrition invalide" },
+      { status: 400 },
+    );
+  }
+
+  const body = parsed.data;
   const state = body.state ?? demoState;
   const fallback = createNutritionRecommendation(body.message, state, body.date);
 
@@ -35,10 +46,15 @@ export async function POST(request: Request) {
   }
 
   try {
-    const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
+    const client = new OpenAI({
+      apiKey: process.env.OPENAI_API_KEY,
+      maxRetries: 0,
+      timeout: 8000,
+    });
     const completion = await client.chat.completions.create({
       model: process.env.OPENAI_NUTRITION_MODEL ?? "gpt-4o-mini",
       response_format: { type: "json_object" },
+      max_tokens: 1200,
       messages: [
         {
           role: "system",
